@@ -207,6 +207,7 @@ export default defineNuxtConfig({
     wahaUrl: process.env.WAHA_URL,
     wahaSession: process.env.WAHA_SESSION || "default",
     wahaApiKey: process.env.WAHA_API_KEY,
+    himatikaJWTSecret: process.env.HIMATIKA_JWT_SECRET,
   },
   app: {
     pageTransition: { name: "page", mode: "out-in" },
@@ -222,7 +223,7 @@ export default defineNuxtConfig({
     "@pinia/nuxt",
     "nuxt-security",
     "@vite-pwa/nuxt",
-    "@nuxt/test-utils/module"
+    "@nuxt/test-utils/module",
     // "@vercel/speed-insights",
   ],
   pwa: {

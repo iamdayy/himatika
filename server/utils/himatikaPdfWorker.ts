@@ -1,5 +1,11 @@
-import { IAgenda, ICommittee, IMember, IParticipant, IPoint, SignatureBox } from "~~/types";
-import { signTicketQR } from "~~/server/utils/qrToken";
+import {
+  IAgenda,
+  ICommittee,
+  IMember,
+  IParticipant,
+  IPoint,
+  SignatureBox,
+} from "~~/types";
 
 interface IWorkerResponse<T> {
   success?: boolean;
@@ -36,24 +42,46 @@ export function getWorkerBaseUrl(): string {
   const raw = (config.pdf_worker_api_url || "http://localhost:5000").trim();
   return raw.replace(/\/api\/?$/i, "").replace(/\/+$/, "");
 }
+let cachedToken: string | null = null;
+let cachedAt: number = 0;
+
+export function getWorkerToken(): string {
+  if (cachedToken && Date.now() - cachedAt < 4 * 60 * 1000) return cachedToken;
+  const { himatikaJWTSecret } = useRuntimeConfig();
+  if (!himatikaJWTSecret) throw new Error("HIMATIKA_JWT_SECRET belum diset");
+  cachedToken = jwt.sign({ service: "himatika-backend" }, himatikaJWTSecret, {
+    algorithm: "HS256",
+    expiresIn: "5m",
+  });
+  cachedAt = Date.now();
+  return cachedToken;
+}
 
 /**
  * Authenticated fetch against the PDF worker. Attaches the short-lived
  * service JWT required by the worker's global auth gate and resolves
  * `path` (must start with /api/) against the normalized base URL.
  */
-export async function pdfWorkerFetch<T>(path: string, options: any = {}): Promise<T> {
+export async function pdfWorkerFetch<T>(
+  path: string,
+  options: any = {},
+): Promise<T> {
   if (!path.startsWith("/api/")) {
     throw new Error(`pdfWorkerFetch path must start with /api/: got ${path}`);
   }
+
   return fetchWithRetry<T>(`${getWorkerBaseUrl()}${path}`, options);
 }
 
-async function fetchWithRetry<T>(url: string, options: any, retries = MAX_RETRIES): Promise<T> {
+async function fetchWithRetry<T>(
+  url: string,
+  options: any,
+  retries = MAX_RETRIES,
+): Promise<T> {
   const config = useRuntimeConfig();
-  const serviceToken = jwt.sign({ service: 'himatika-backend' }, config.jwtSecret, { expiresIn: '5m' });
+  const serviceToken = getWorkerToken();
   const headers = {
-    "Authorization": `Bearer ${serviceToken}`,
+    Authorization: `Bearer ${serviceToken}`,
     ...options.headers,
   };
 
@@ -62,12 +90,17 @@ async function fetchWithRetry<T>(url: string, options: any, retries = MAX_RETRIE
       return (await $fetch<any>(url, { ...options, headers })) as T;
     } catch (error: any) {
       const isLastAttempt = attempt === retries;
-      const isRetryable = error?.statusCode >= 500 || error?.code === 'ECONNREFUSED';
+      const isRetryable =
+        error?.statusCode >= 500 || error?.code === "ECONNREFUSED";
 
       if (isLastAttempt || !isRetryable) throw error;
 
-      console.warn(`PDF Worker call failed (attempt ${attempt + 1}/${retries + 1}), retrying in ${RETRY_DELAY_MS}ms...`);
-      await new Promise(resolve => setTimeout(resolve, RETRY_DELAY_MS * (attempt + 1)));
+      console.warn(
+        `PDF Worker call failed (attempt ${attempt + 1}/${retries + 1}), retrying in ${RETRY_DELAY_MS}ms...`,
+      );
+      await new Promise((resolve) =>
+        setTimeout(resolve, RETRY_DELAY_MS * (attempt + 1)),
+      );
     }
   }
   throw new Error("Unreachable");
@@ -88,17 +121,44 @@ export const himatikaPdfWorker = {
       email: string;
     };
     activitiesDetails?: {
-      committees: { title: string; date: string | null; role: string; job: string; point: number }[];
-      participants: { title: string; date: string | null; role: string; job: string; point: number }[];
-      projects: { title: string; date: string | null; role: string; job: string; point: number }[];
-      aspirations: { title: string; date: string | null; role: string; job: string; point: number }[];
+      committees: {
+        title: string;
+        date: string | null;
+        role: string;
+        job: string;
+        point: number;
+      }[];
+      participants: {
+        title: string;
+        date: string | null;
+        role: string;
+        job: string;
+        point: number;
+      }[];
+      projects: {
+        title: string;
+        date: string | null;
+        role: string;
+        job: string;
+        point: number;
+      }[];
+      aspirations: {
+        title: string;
+        date: string | null;
+        role: string;
+        job: string;
+        point: number;
+      }[];
     };
   }) {
     try {
-      const response = await fetchWithRetry<IWorkerResponse<any>>(`${getWorkerBaseUrl()}/api/pdf/activiness-letter`, {
-        method: "POST",
-        body: payload,
-      });
+      const response = await fetchWithRetry<IWorkerResponse<any>>(
+        `${getWorkerBaseUrl()}/api/pdf/activiness-letter`,
+        {
+          method: "POST",
+          body: payload,
+        },
+      );
 
       if (response.error) {
         throw new Error(response.error);
@@ -124,25 +184,33 @@ export const himatikaPdfWorker = {
     try {
       const certConfig = payload.agenda.configuration?.certificate;
       if (certConfig && certConfig.active && certConfig.templateUrl) {
-        const member = payload.role === 'participant' 
-                 ? ((payload.participant as any).member || (payload.participant as any).guest) 
-                 : (payload.participant as any).member;
-        
+        const member =
+          payload.role === "participant"
+            ? (payload.participant as any).member ||
+              (payload.participant as any).guest
+            : (payload.participant as any).member;
+
         const certificateData = {
           name: member?.fullName || "Peserta",
-          role: payload.role === 'participant' ? 'Peserta' : (payload.participant as any).job?.name || 'Panitia',
-          date: payload.agenda.date?.start?.toString().split('T')[0],
-          qr_data: `${config.public_url || 'https://himatika.org'}/verify/ticket/${payload.participant._id}`
+          role:
+            payload.role === "participant"
+              ? "Peserta"
+              : (payload.participant as any).job?.name || "Panitia",
+          date: payload.agenda.date?.start?.toString().split("T")[0],
+          qr_data: `${config.public_url || "https://himatika.org"}/verify/ticket/${payload.participant._id}`,
         };
 
-        const response = await fetchWithRetry<IWorkerResponse<any>>(`${getWorkerBaseUrl()}/api/pdf/certificate`, {
-          method: "POST",
-          body: {
-            templateUrl: certConfig.templateUrl,
-            items: certConfig.items,
-            data: certificateData
-          }
-        });
+        const response = await fetchWithRetry<IWorkerResponse<any>>(
+          `${getWorkerBaseUrl()}/api/pdf/certificate`,
+          {
+            method: "POST",
+            body: {
+              templateUrl: certConfig.templateUrl,
+              items: certConfig.items,
+              data: certificateData,
+            },
+          },
+        );
 
         if (response.error || !response.url) {
           throw new Error(response.error || "Failed to generate certificate");
@@ -152,11 +220,14 @@ export const himatikaPdfWorker = {
         return await pdfResponse.blob();
       }
 
-      const response = await fetchWithRetry<Blob>(`${getWorkerBaseUrl()}/api/pdf/ticket`, {
-        method: "POST",
-        body: payload,
-        responseType: "blob",
-      });
+      const response = await fetchWithRetry<Blob>(
+        `${getWorkerBaseUrl()}/api/pdf/ticket`,
+        {
+          method: "POST",
+          body: payload,
+          responseType: "blob",
+        },
+      );
 
       return response;
     } catch (error) {
@@ -171,13 +242,16 @@ export const himatikaPdfWorker = {
     qrValue: string;
     locations: SignatureBox[];
     signerName?: string; // nama member (dicetak di bawah QR)
-    signerAs?: string;   // jabatan penandatangan
+    signerAs?: string; // jabatan penandatangan
   }) {
     try {
-      const response = await fetchWithRetry<IWorkerResponse<string>>(`${getWorkerBaseUrl()}/api/sign/process`, {
-        method: "POST",
-        body: payload,
-      });
+      const response = await fetchWithRetry<IWorkerResponse<string>>(
+        `${getWorkerBaseUrl()}/api/sign/process`,
+        {
+          method: "POST",
+          body: payload,
+        },
+      );
 
       if (response.error) {
         throw new Error(response.error);
@@ -188,5 +262,5 @@ export const himatikaPdfWorker = {
       console.error("PDF Worker Error (Sign Overlay):", error);
       throw error;
     }
-  }
+  },
 };
