@@ -75,11 +75,10 @@ export default defineEventHandler(async (event): Promise<IResponse> => {
       if (config.pdf_worker_api_url) {
         const callbackUrl = `${config.public.public_uri}/api/storage/webhook-media`;
         
-        // Use JWT auth for cross-service call (matching himatikaPdfWorker pattern)
-        const jwt = await import("jsonwebtoken");
-        const serviceToken = jwt.default.sign({ service: 'himatika-backend' }, config.jwtSecret, { expiresIn: '5m' });
-        
-        const { getWorkerBaseUrl } = await import("~~/server/utils/himatikaPdfWorker");
+        // Use JWT auth for cross-service call (same secret the worker verifies with)
+        const { getWorkerBaseUrl, getWorkerToken } = await import("~~/server/utils/himatikaPdfWorker");
+        const serviceToken = getWorkerToken();
+
         $fetch(`${getWorkerBaseUrl()}/api/media/compress-video`, {
           method: "POST",
           headers: {

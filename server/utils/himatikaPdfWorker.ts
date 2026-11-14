@@ -197,7 +197,7 @@ export const himatikaPdfWorker = {
               ? "Peserta"
               : (payload.participant as any).job?.name || "Panitia",
           date: payload.agenda.date?.start?.toString().split("T")[0],
-          qr_data: `${config.public_url || "https://himatika.org"}/verify/ticket/${payload.participant._id}`,
+          qr_data: `${useRuntimeConfig().public.public_uri || "https://himatika.org"}/verify/ticket/${payload.participant._id}`,
         };
 
         const response = await fetchWithRetry<IWorkerResponse<any>>(

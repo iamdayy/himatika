@@ -12,10 +12,11 @@ interface DataRow {
 export default defineEventHandler(async (event) => {
   try {
     const body = await readBody(event);
-    
+
     const buffer = await pdfWorkerFetch<ArrayBuffer>("/api/sheet/export", {
         method: 'POST',
-        responseType: 'blob'
+        body, // forward original payload { title, headers, data } to worker
+        responseType: 'arrayBuffer'
     });
 
     const title = `${body.title}-${new Date()
@@ -31,7 +32,7 @@ export default defineEventHandler(async (event) => {
       )}`,
     });
 
-    event.node.res.end(buffer);
+    event.node.res.end(Buffer.from(buffer));
   } catch (error) {
     console.error("Error exporting to Excel:", error);
     setResponseStatus(event, 500); // Internal Server Error

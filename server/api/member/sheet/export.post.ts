@@ -42,7 +42,7 @@ export default defineEventHandler(async (event) => {
 
       const buffer = await pdfWorkerFetch<ArrayBuffer>("/api/sheet/export", {
         method: 'POST',
-        responseType: 'blob',
+        responseType: 'arrayBuffer',
         body: {
             title: "Member",
             data: excelData,
@@ -60,7 +60,7 @@ export default defineEventHandler(async (event) => {
         "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         "Content-Disposition": `attachment; filename="${title}"`,
       });
-      event.node.res.end(buffer);
+      event.node.res.end(Buffer.from(buffer));
 
     } catch (error) {
       console.error("Error exporting to Excel:", error);
