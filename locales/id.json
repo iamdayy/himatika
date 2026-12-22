@@ -328,6 +328,7 @@
   "verification": "Verifikasi",
   "otp_send_success": "Kode OTP berhasil dikirimkan ke email Anda. Silakan cek email Anda untuk melanjutkan.",
   "otp_send_failed": "Kode OTP gagal dikirimkan ke email Anda. Silakan coba lagi nanti.",
+  "otp_resend_in": "Kirim ulang tersedia dalam",
   "otp_verified": "Kode OTP berhasil diverifikasi. Anda sekarang dapat melanjutkan.",
   "otp_expired": "Kode OTP telah kedaluwarsa. Silakan kirim ulang kode OTP.",
   "otp_invalid": "Kode OTP tidak valid. Silakan coba lagi.",

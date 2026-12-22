@@ -53,6 +53,12 @@ const userSchema = new Schema<IUserSchema, IUserModel, IUserMethods>(
       type: Boolean,
       default: false,
     },
+    pendingEmail: {
+      type: String,
+      trim: true,
+      unique: true,
+      sparse: true,
+    },
     member: {
       type: Types.ObjectId,
       ref: "Member",

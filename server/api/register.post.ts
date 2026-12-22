@@ -3,6 +3,7 @@ import { z } from "zod";
 import { UserModel } from "~~/server/models/UserModel";
 import { IRegisterResponse } from "~~/types/IResponse";
 import { MemberModel } from "../models/MemberModel";
+import { OTPModel } from "../models/OTPModel";
 import { enforceRateLimit } from "~~/server/utils/rateLimit";
 
 const registerSchema = z.object({
@@ -42,11 +43,19 @@ export default defineEventHandler(async (event): Promise<IRegisterResponse> => {
     }
 
     const body = validation.data;
+    const username = deleteWhiteSpaceOnFirstAndLastChar(body.username);
     const memberFound = await MemberModel.findOne({ NIM: body.NIM });
     const emailExists = await MemberModel.exists({ email: body.email });
+    const pendingEmailExists = await UserModel.exists({
+      pendingEmail: body.email,
+      member: { $ne: memberFound?._id },
+    });
     
-    const usernameTaken = await UserModel.findOne({ username: body.username });
-    if (usernameTaken && usernameTaken.member?.toString() !== memberFound?._id?.toString()) {
+    const usernameTaken = await UserModel.exists({
+      username,
+      member: { $ne: memberFound?._id },
+    });
+    if (usernameTaken) {
       throw createError({
         statusCode: 409,
         statusMessage: "Username sudah digunakan",
@@ -77,6 +86,13 @@ export default defineEventHandler(async (event): Promise<IRegisterResponse> => {
         data: { message: t("register_page.check_email"), path: "email" },
       });
     }
+    if (pendingEmailExists) {
+      throw createError({
+        statusCode: 409,
+        statusMessage: t("register_page.email_already_registered"),
+        data: { message: t("register_page.check_email"), path: "email" },
+      });
+    }
     
     if (memberFound?.status != "free") {
       throw createError({
@@ -86,12 +102,21 @@ export default defineEventHandler(async (event): Promise<IRegisterResponse> => {
       });
     }
 
+    if (userFound?.verified) {
+      throw createError({
+        statusCode: 409,
+        statusMessage: t("register_page.member_already_registered"),
+        data: { message: t("register_page.member_already_registered"), path: "NIM" },
+      });
+    }
+
     // Keep custom password validation (complexity checks etc)
     validatePassword(body.password);
 
     if (userFound) {
-      userFound.username = body.username;
+      userFound.username = username;
       userFound.password = body.password;
+      userFound.pendingEmail = body.email;
       registered = await userFound.save({ session });
       if (!registered) {
         throw createError({
@@ -106,16 +131,19 @@ export default defineEventHandler(async (event): Promise<IRegisterResponse> => {
     } else {
       const form = {
         ...body,
-        username: deleteWhiteSpaceOnFirstAndLastChar(body.username),
+        username,
         member: memberFound.id,
+        pendingEmail: body.email,
       };
 
       const user = new UserModel(form);
       registered = await user.save({ session });
     }
 
-    memberFound.email = body.email;
-    await memberFound.save({ session });
+    await OTPModel.deleteMany(
+      { NIM: body.NIM, type: "Verify Account" },
+      { session }
+    );
     await session.commitTransaction();
 
     if (!registered) {
@@ -132,7 +160,10 @@ export default defineEventHandler(async (event): Promise<IRegisterResponse> => {
     return {
       statusCode: 200,
       statusMessage: t("register_page.registration_success"),
-      data: registered,
+      data: {
+        username: registered.username,
+        verified: false,
+      },
     };
   } catch (error: any) {
     await session.abortTransaction();

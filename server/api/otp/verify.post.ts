@@ -94,9 +94,12 @@ export default defineEventHandler(
           statusMessage: t("otp_page.otp_expired"),
         });
       }
-      const member = await MemberModel.findOne({
-        $or: [{ email }, { NIM: otp.NIM }],
-      });
+      const member =
+        type === "Verify Account"
+          ? await MemberModel.findOne({ NIM: otp.NIM })
+          : await MemberModel.findOne({
+              $or: [{ email }, { NIM: otp.NIM }],
+            });
       if (!member) {
         throw createError({
           statusCode: 404,
@@ -112,7 +115,16 @@ export default defineEventHandler(
           data: { message: t('register_page.check_member'), name: "email" }
         });
       }
-      const token = await generateToken(member.email, otp.code, otp.type);
+      if (
+        type === "Verify Account" &&
+        (user.verified || user.pendingEmail !== email)
+      ) {
+        throw createError({
+          statusCode: 400,
+          statusMessage: "Pendaftaran OTP tidak lagi aktif. Silakan mulai ulang pendaftaran.",
+        });
+      }
+      const token = await generateToken(email, otp.code, otp.type);
 
       return {
         statusCode: 200,

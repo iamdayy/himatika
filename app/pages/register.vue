@@ -16,20 +16,22 @@ const query = route.query as { NIM?: string, username?: string, email?: string, 
 const loading = ref(false);
 const activeTab = ref(0);
 const fullName = ref("");
+const hasPendingRegistration = ref(false);
 
 const remainingTime = ref(0);
+const resendRemainingTime = ref(0);
 
 const toast = useToast();
 const showPasswordReType = ref(false);
 
 // Check if verification parameters are present in the URL
 const hasVerificationParams = computed(() => {
-    return !!(query.NIM && query.username && query.email && query.code);
+    return !!(query.NIM && query.email && query.code);
 });
 
 // Determine the target step based on URL parameters
 const targetStep = computed(() => {
-    if (hasVerificationParams.value) {
+    if (hasVerificationParams.value || hasPendingRegistration.value) {
         return 'verification'; // Navigate to verification step if params exist
     }
     return undefined; // Otherwise, start from the beginning
@@ -49,11 +51,21 @@ const stateForm = reactive<RegisterSchema>({
 const OTPForm = reactive({
     otp: query.code?.split("") || ["", "", "", "", "", ""],
     expiresAt: query.expiresAt || new Date().toISOString(),
+    resendAt: new Date().toISOString(),
     token: ""
 });
 
+const savePendingRegistration = () => {
+    if (!import.meta.client) return;
+    localStorage.setItem("pendingRegistration", JSON.stringify({
+        NIM: stateVerifyNIM.NIM,
+        username: stateForm.username,
+        email: stateForm.email,
+    }));
+};
 
-const SendOTPCode = async () => {
+const SendOTPCode = async (keepPendingRegistration = false): Promise<boolean> => {
+    loading.value = true;
     const link = `/register?NIM=${stateVerifyNIM.NIM}&username=${stateForm.username}&email=${stateForm.email}`;
     try {
         const response = await $fetch<IGenerateOTPResponse>("/api/otp/generate", {
@@ -67,23 +79,33 @@ const SendOTPCode = async () => {
         });
         if (response.statusCode == 200) {
             OTPForm.expiresAt = response.data?.expiresAt || "";
-            if (import.meta.client) {
-                sessionStorage.setItem('otpExpiresAt', OTPForm.expiresAt);
-            }
+            OTPForm.resendAt = response.data?.resendAt || new Date(Date.now() + 60_000).toISOString();
+            savePendingRegistration();
             toast.add({ title: $ts("otp_send_success"), color: "success" });
-        }
-    } catch (error: any) {
-        // Jika rate-limited (429), OTP sebelumnya masih aktif — set expiresAt dan lanjutkan
-        if (error?.data?.statusCode === 429 && error?.data?.data?.expiresAt) {
-            OTPForm.expiresAt = error.data.data.expiresAt;
-            if (import.meta.client) {
-                sessionStorage.setItem('otpExpiresAt', OTPForm.expiresAt);
-            }
-            toast.add({ title: $ts("otp_send_success"), color: "success" });
-            return; // OTP masih aktif, bisa lanjut ke step verifikasi
+            return true;
         }
         toast.add({ title: $ts("otp_send_failed"), color: "error" });
-        throw error; // Re-throw agar caller tahu OTP gagal
+        return keepPendingRegistration;
+    } catch (error: any) {
+        const details = error?.data?.data || error?.data;
+        if (details?.otpActive && details?.expiresAt) {
+            OTPForm.expiresAt = details.expiresAt;
+            OTPForm.resendAt = details.resendAt || new Date(Date.now() + 60_000).toISOString();
+            savePendingRegistration();
+            toast.add({
+                title: details.deliveryStatus === "failed" || error?.statusCode === 502
+                    ? $ts("otp_send_failed")
+                    : $ts("otp_send_success"),
+                color: details.deliveryStatus === "failed" || error?.statusCode === 502
+                    ? "error"
+                    : "success",
+            });
+            return true;
+        }
+        toast.add({ title: $ts("otp_send_failed"), color: "error" });
+        return false;
+    } finally {
+        loading.value = false;
     }
 };
 const finish = async () => {
@@ -96,6 +118,7 @@ const finish = async () => {
             },
         });
         if (response.statusCode == 200) {
+            if (import.meta.client) localStorage.removeItem("pendingRegistration");
             toast.add({ title: $ts("account_verified"), description: $ts('account_verified_desc'), color: "success" });
             router.push("/login");
         } else {
@@ -116,8 +139,8 @@ const register = async (): Promise<boolean | FormError> => {
         if (registered.statusCode == 200) {
             toast.add({ title: $ts("register_success"), description: $ts('register_success_desc'), color: "success" });
             // Await OTP — jangan lanjutkan ke step verifikasi jika gagal
-            await SendOTPCode();
-            return true;
+            savePendingRegistration();
+            return await SendOTPCode(true);
         } else {
             toast.add({ title: $ts("register_failed"), description: $ts('register_failed_desc'), color: "error" });
             return false;
@@ -255,8 +278,6 @@ const verifyOTP = async (): Promise<boolean> => {
         });
         if (response.statusCode == 200) {
             toast.add({ title: $ts("otp_verified"), color: "success" });
-            console.log(response.data);
-
             OTPForm.token = response.data?.token || "";
             return true;
         } else {
@@ -331,8 +352,14 @@ const calculateRemainingTime = () => {
     return Math.max(0, new Date(OTPForm.expiresAt).getTime() - now);
 };
 
-const { pause, resume } = useIntervalFn(() => {
+const calculateResendRemainingTime = () => {
+    const now = Date.now();
+    return Math.max(0, new Date(OTPForm.resendAt).getTime() - now);
+};
+
+useIntervalFn(() => {
     remainingTime.value = calculateRemainingTime();
+    resendRemainingTime.value = calculateResendRemainingTime();
 }, 1000);
 
 function formatTime(ms: number) {
@@ -350,8 +377,32 @@ function formatTime(ms: number) {
 }
 
 onMounted(() => {
-    if (import.meta.client && sessionStorage.getItem('otpExpiresAt')) {
-        OTPForm.expiresAt = sessionStorage.getItem('otpExpiresAt') as string;
+    if (import.meta.client && !hasVerificationParams.value) {
+        const saved = localStorage.getItem("pendingRegistration");
+        if (saved) {
+            try {
+                const pending = JSON.parse(saved) as {
+                    NIM?: number;
+                    username?: string;
+                    email?: string;
+                };
+                if (
+                    typeof pending.NIM === "number" &&
+                    typeof pending.username === "string" &&
+                    typeof pending.email === "string"
+                ) {
+                    stateVerifyNIM.NIM = pending.NIM;
+                    stateForm.username = pending.username;
+                    stateForm.email = pending.email;
+                    hasPendingRegistration.value = true;
+                    void SendOTPCode(true);
+                } else {
+                    localStorage.removeItem("pendingRegistration");
+                }
+            } catch {
+                localStorage.removeItem("pendingRegistration");
+            }
+        }
     }
 
     const steps: DriveStep[] = [
@@ -387,7 +438,7 @@ onMounted(() => {
 <template>
     <AuthCard :title="$ts('register')">
         <CoreStepper :steps="items" v-model="activeTab" @complete="finish" :target-step="targetStep"
-            :skip-validation="hasVerificationParams" :ui="{
+            :skip-validation="hasVerificationParams || hasPendingRegistration" :ui="{
                 root: 'bg-transparent dark:bg-transparent shadow-none backdrop-blur-none ',
             }"><template #default="{ step, errors }">
                 <div v-if="step?.id === 'verifyNIM'" class="px-2">
@@ -442,7 +493,10 @@ onMounted(() => {
                         <p class="text-gray-500 text-md dark:text-gray-400">
                             {{ formatTime(remainingTime) }}
                         </p>
-                        <UButton @click="SendOTPCode" :disabled="remainingTime > 0" block :loading="loading"
+                        <p v-if="resendRemainingTime > 0" class="text-gray-500 text-md dark:text-gray-400">
+                            {{ $ts("otp_resend_in") }} {{ formatTime(resendRemainingTime) }}
+                        </p>
+                        <UButton @click="SendOTPCode" :disabled="resendRemainingTime > 0" block :loading="loading"
                             :size="responsiveUISizes.button" color="primary" variant="solid">
                             {{ $ts("resend_otp") }}
                         </UButton>

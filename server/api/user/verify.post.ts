@@ -1,120 +1,110 @@
-import { Types } from "mongoose";
+import mongoose, { Types } from "mongoose";
+import { z } from "zod";
 import { MemberModel } from "~~/server/models/MemberModel";
 import { OTPModel } from "~~/server/models/OTPModel";
 import { UserModel } from "~~/server/models/UserModel";
 import { verifyToken } from "~~/server/utils/TokenHelper";
 import { IResponse } from "~~/types/IResponse";
 
-/**
- * Handles POST requests for verifying user account.
- * @param {H3Event} event - The H3 event object.
- * @returns {Promise<IResponse>} The response object.
- * @throws {H3Error} If an error occurs during the process.
- * @example
- * // Request
- * {
- *  "email": "
- * "token": "123456"
- * }
- *  // Response
- * {
- * "statusCode": 200,
- * "statusMessage": "User verified successfully, welcome to the family!, ${user.username}"
- * }
- *  @example
- * // Error Response
- * {
- * "statusCode": 400,
- * "statusMessage": "Invalid or missing email"
- * }
- */
+const verifyAccountSchema = z.object({
+  email: z.string().email(),
+  token: z.string().min(1),
+});
+
 export default defineEventHandler(async (event): Promise<IResponse> => {
+  const session = await mongoose.startSession();
   try {
-    const { email, token } = await readBody(event);
-
-    if (!email || typeof email !== "string" || !email.includes("@")) {
+    const validation = verifyAccountSchema.safeParse(await readBody(event));
+    if (!validation.success) {
       throw createError({
         statusCode: 400,
-        statusMessage: "Email tidak valid atau hilang",
+        statusMessage: "Validasi gagal",
+        data: validation.error.format(),
       });
     }
 
-    if (!token || typeof token !== "string" || token.trim() === "") {
-      throw createError({
-        statusCode: 400,
-        statusMessage: "Token tidak valid atau hilang",
-      });
-    }
-
-    const otpData = await OTPModel.findOne({ email });
-
-    if (!otpData) {
-      throw createError({
-        statusCode: 400,
-        statusMessage: "Email tidak valid",
-      });
-    }
-
-    const verifiedToken = await verifyToken(
-      token,
+    const { email, token } = validation.data;
+    const otp = await OTPModel.findOne({
       email,
-      otpData.code,
-      otpData.type
-    );
-
-    if (!verifiedToken) {
+      type: "Verify Account",
+      usedAt: null,
+      expiresAt: { $gt: new Date() },
+    });
+    if (!otp) {
       throw createError({
         statusCode: 400,
-        statusMessage: "Token tidak valid",
+        statusMessage: "Kode OTP tidak ditemukan atau telah kedaluwarsa",
       });
     }
 
-    const member = await MemberModel.findOne({
+    if (!(await verifyToken(token, email, otp.code, otp.type))) {
+      throw createError({ statusCode: 400, statusMessage: "Token tidak valid" });
+    }
+
+    const member = await MemberModel.findOne({ NIM: otp.NIM });
+    if (!member || member.status !== "free") {
+      throw createError({ statusCode: 400, statusMessage: "Anggota tidak dapat didaftarkan" });
+    }
+    const user = await UserModel.findOne({
+      member: member._id,
+      pendingEmail: email,
+      verified: false,
+    });
+    if (!user) {
+      throw createError({ statusCode: 400, statusMessage: "Pendaftaran OTP tidak lagi aktif" });
+    }
+
+    const emailInUse = await MemberModel.exists({
       email,
-      NIM: otpData.NIM,
+      _id: { $ne: member._id as Types.ObjectId },
+    });
+    if (emailInUse) {
+      throw createError({ statusCode: 409, statusMessage: "Email sudah terdaftar" });
+    }
+
+    await session.withTransaction(async () => {
+      const consumed = await OTPModel.findOneAndUpdate(
+        {
+          _id: otp._id,
+          type: "Verify Account",
+          usedAt: null,
+          expiresAt: { $gt: new Date() },
+        },
+        { $set: { usedAt: new Date() } },
+        { returnDocument: "after", session }
+      );
+      if (!consumed) {
+        throw createError({
+          statusCode: 400,
+          statusMessage: "Kode OTP sudah digunakan atau kedaluwarsa",
+        });
+      }
+
+      member.email = email;
+      member.status = "active";
+      await member.save({ session });
+
+      user.verified = true;
+      user.set("pendingEmail", undefined);
+      await user.save({ session });
     });
 
-    if (!member) {
-      throw createError({
-        statusCode: 400,
-        statusMessage: "Anggota tidak ditemukan",
-      });
-    }
-
-    const user = await UserModel.findOne({ member: member });
-    if (!user) {
-      throw createError({
-        statusCode: 400,
-        statusMessage: "Pengguna tidak ditemukan",
-      });
-    }
-    await findMemberAndMarkRegister(member._id as Types.ObjectId, email);
-    user.verified = true;
-    await user.save();
-
-    // Consume-once (atomic): only the FIRST final step may burn this OTP;
-    // concurrent replays of the same token lose the race here.
-    const consumed = await OTPModel.findOneAndUpdate(
-      { _id: otpData._id, usedAt: null },
-      { $set: { usedAt: new Date() } },
-      { returnDocument: "after" }
-    );
-    if (!consumed) {
-      throw createError({
-        statusCode: 400,
-        statusMessage: "Kode OTP sudah pernah digunakan",
-      });
-    }
     return {
       statusCode: 200,
       statusMessage: `Pengguna berhasil diverifikasi, selamat datang di keluarga!, ${user.username}`,
     };
-  } catch (error: any) {
-    // Throw real HTTP errors — returning error bodies with HTTP 200 made
-    // every failure indistinguishable from success for clients.
+  } catch (error: unknown) {
+    const httpError = error as {
+      statusCode?: number;
+      statusMessage?: string;
+      data?: unknown;
+    };
     throw createError({
-      statusCode: error.statusCode || 500,
-      statusMessage: error.statusMessage || "Terjadi Kesalahan Server",
+      statusCode: httpError.statusCode || 500,
+      statusMessage: httpError.statusMessage || "Terjadi Kesalahan Server",
+      data: httpError.data,
     });
+  } finally {
+    await session.endSession();
   }
 });

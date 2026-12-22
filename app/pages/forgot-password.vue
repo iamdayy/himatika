@@ -23,6 +23,8 @@ const query = route.query as {
     expiresAt?: string;
 };
 const remainingTime = ref(0);
+const resendRemainingTime = ref(0);
+const hasPendingReset = ref(false);
 let timer: string | number | NodeJS.Timeout | undefined = undefined;
 
 // Check if otp parameters are present in the URL
@@ -32,7 +34,7 @@ const hasVerificationParams = computed(() => {
 
 // Determine the target step based on URL parameters
 const targetStep = computed(() => {
-    if (hasVerificationParams.value) {
+    if (hasVerificationParams.value || hasPendingReset.value) {
         return "otp"; // Navigate to otp step if params exist
     }
     return undefined; // Otherwise, start from the beginning
@@ -45,6 +47,7 @@ const stateAccount = reactive<ResetPasswordSchema>({
 const stateOTP = reactive({
     otp: query.code?.split("") || ["", "", "", "", "", ""],
     expiresAt: query.expiresAt || new Date().toISOString(),
+    resendAt: new Date().toISOString(),
     token: "",
 });
 const statePassword = reactive<RstPasswordSchema>({
@@ -85,6 +88,7 @@ const verifyOTP = async (): Promise<boolean> => {
 };
 
 const SendOTPCode = async () => {
+    loading.value = true;
     try {
         const link = `/forgot-password?NIM=${stateAccount.NIM}&email=${stateAccount.email}`;
         const response = await $fetch<IGenerateOTPResponse>("/api/otp/generate", {
@@ -98,12 +102,43 @@ const SendOTPCode = async () => {
         });
         if (response.statusCode == 200) {
             stateOTP.expiresAt = response.data?.expiresAt || "";
+            stateOTP.resendAt = response.data?.resendAt || new Date(Date.now() + 60_000).toISOString();
+            if (import.meta.client) {
+                localStorage.setItem("pendingPasswordReset", JSON.stringify({
+                    NIM: stateAccount.NIM,
+                    email: stateAccount.email,
+                }));
+            }
             toast.add({ title: $ts("otp_send_success"), color: "success" });
             return true;
         }
-    } catch (error: any) {
         toast.add({ title: $ts("otp_send_failed"), color: "error" });
         return false;
+    } catch (error: any) {
+        const details = error?.data?.data || error?.data;
+        if (details?.otpActive && details?.expiresAt) {
+            stateOTP.expiresAt = details.expiresAt;
+            stateOTP.resendAt = details.resendAt || new Date(Date.now() + 60_000).toISOString();
+            if (import.meta.client) {
+                localStorage.setItem("pendingPasswordReset", JSON.stringify({
+                    NIM: stateAccount.NIM,
+                    email: stateAccount.email,
+                }));
+            }
+            toast.add({
+                title: details.deliveryStatus === "failed" || error?.statusCode === 502
+                    ? $ts("otp_send_failed")
+                    : $ts("otp_send_success"),
+                color: details.deliveryStatus === "failed" || error?.statusCode === 502
+                    ? "error"
+                    : "success",
+            });
+            return true;
+        }
+        toast.add({ title: $ts("otp_send_failed"), color: "error" });
+        return false;
+    } finally {
+        loading.value = false;
     }
 };
 
@@ -123,6 +158,7 @@ const resetPassword = async () => {
             }
         );
         if (response.statusCode == 200) {
+            if (import.meta.client) localStorage.removeItem("pendingPasswordReset");
             toast.add({ title: response.statusMessage, color: "success" });
         }
         if (response.data) {
@@ -204,6 +240,11 @@ const calculateRemainingTime = () => {
     return Math.max(0, new Date(stateOTP.expiresAt).getTime() - now);
 };
 
+const calculateResendRemainingTime = () => {
+    const now = Date.now();
+    return Math.max(0, new Date(stateOTP.resendAt).getTime() - now);
+};
+
 function formatTime(ms: number) {
     if (ms <= 0) return "00:00:00";
 
@@ -223,7 +264,30 @@ onMounted(() => {
     // Update the countdown every second
     timer = setInterval(() => {
         remainingTime.value = calculateRemainingTime();
+        resendRemainingTime.value = calculateResendRemainingTime();
     }, 1000);
+
+    if (import.meta.client && !hasVerificationParams.value) {
+        const saved = localStorage.getItem("pendingPasswordReset");
+        if (saved) {
+            try {
+                const pending = JSON.parse(saved) as { NIM?: number; email?: string };
+                if (
+                    (typeof pending.NIM === "number" || typeof pending.NIM === "string") &&
+                    typeof pending.email === "string"
+                ) {
+                    stateAccount.NIM = Number(pending.NIM);
+                    stateAccount.email = pending.email;
+                    hasPendingReset.value = true;
+                    void SendOTPCode();
+                } else {
+                    localStorage.removeItem("pendingPasswordReset");
+                }
+            } catch {
+                localStorage.removeItem("pendingPasswordReset");
+            }
+        }
+    }
 
     // If otp parameters are present, clean up the URL
     if (hasVerificationParams.value) {
@@ -263,7 +327,10 @@ onBeforeUnmount(() => {
                         <p class="text-gray-500 text-md dark:text-gray-400">
                             {{ formatTime(remainingTime) }}
                         </p>
-                        <UButton @click="SendOTPCode()" :disabled="remainingTime > 0" block :loading="loading"
+                        <p v-if="resendRemainingTime > 0" class="text-gray-500 text-md dark:text-gray-400">
+                            {{ $ts("otp_resend_in") }} {{ formatTime(resendRemainingTime) }}
+                        </p>
+                        <UButton @click="SendOTPCode()" :disabled="resendRemainingTime > 0" block :loading="loading"
                             color="primary" variant="solid">
                             {{ $ts("resend_otp") }}
                         </UButton>
