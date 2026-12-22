@@ -686,6 +686,8 @@ export interface IOTP {
   attempts?: number;
   /** Waktu OTP dikonsumsi langkah akhir; terisi = tidak bisa dipakai ulang */
   usedAt?: Date | null;
+  lastSentAt?: Date;
+  deliveryStatus?: "pending" | "sent" | "failed";
 }
 export interface IAnswer {
   _id?: string | Types.ObjectId;

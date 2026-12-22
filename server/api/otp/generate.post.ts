@@ -3,6 +3,7 @@ import { z } from "zod";
 import { ConfigModel } from "~~/server/models/ConfigModel";
 import { MemberModel } from "~~/server/models/MemberModel";
 import { OTPModel } from "~~/server/models/OTPModel";
+import { UserModel } from "~~/server/models/UserModel";
 import Email, { EmailTemplate } from "~~/server/utils/mailTemplate";
 import { sendWhatsappMessage } from "~~/server/utils/whatsapp";
 import { IGenerateOTPResponse } from "~~/types/IResponse";
@@ -54,8 +55,17 @@ export default defineEventHandler(
 
       const { email, type, link, NIM } = validation.data;
 
-      const member = await MemberModel.findOne({ email, NIM });
-      if (!member) {
+      const member = await MemberModel.findOne({ NIM });
+      const pendingUser =
+        type === "Verify Account" && member
+          ? await UserModel.findOne({ member: member._id, pendingEmail: email, verified: false })
+          : null;
+      const isEligible =
+        !!member &&
+        (type === "Verify Account"
+          ? !!pendingUser
+          : member.email === email);
+      if (!isEligible || !member) {
         // Silent failure for all types: return fake success to prevent user enumeration
         const now = new Date();
         const expiresAt = new Date(now.getTime() + 10 * 60 * 1000);
@@ -69,67 +79,137 @@ export default defineEventHandler(
         };
       }
 
-      // Rate-limit: cek apakah OTP untuk email+type ini masih valid
+      const now = new Date();
       const existingOTP = await OTPModel.findOne({ email, type });
-      if (existingOTP && existingOTP.expiresAt > new Date()) {
-        const remainingMs = existingOTP.expiresAt.getTime() - Date.now();
-        const remainingSec = Math.ceil(remainingMs / 1000);
-        throw createError({
-          statusCode: 429,
-          statusMessage: `Kode OTP masih aktif. Silakan tunggu ${remainingSec} detik sebelum meminta ulang.`,
-          data: { 
-            message: `Tunggu ${remainingSec} detik`, 
-            name: "rate_limit",
-            expiresAt: existingOTP.expiresAt.toString(),
-          },
-        });
+      const activeOTP = existingOTP && existingOTP.expiresAt > now && !existingOTP.usedAt
+        ? existingOTP
+        : null;
+      if (activeOTP && activeOTP.NIM !== NIM) {
+        await OTPModel.deleteOne({ _id: activeOTP._id });
+      }
+      const reusableOTP = activeOTP?.NIM === NIM ? activeOTP : null;
+      if (reusableOTP?.lastSentAt) {
+        const resendAt = new Date(reusableOTP.lastSentAt.getTime() + 60_000);
+        if (resendAt > now) {
+          const remainingSec = Math.ceil((resendAt.getTime() - now.getTime()) / 1000);
+          throw createError({
+            statusCode: 429,
+            statusMessage: `Silakan tunggu ${remainingSec} detik sebelum meminta pengiriman ulang.`,
+            data: {
+              message: `Tunggu ${remainingSec} detik`,
+              name: "rate_limit",
+              otpActive: true,
+              expiresAt: reusableOTP.expiresAt.toISOString(),
+              resendAt: resendAt.toISOString(),
+              deliveryStatus: reusableOTP.deliveryStatus ?? "sent",
+            },
+          });
+        }
       }
 
       const configuration = await ConfigModel.find().select("-id");
       const configUse = configuration[configuration.length - 1];
-      // Generate OTP
-      const code = otpGenerator.generate(6, {
-        upperCaseAlphabets: true,
-        specialChars: false,
-      });
-
-      const now = new Date();
-      const expiresAt = new Date(now.getTime() + 10 * 60 * 1000); // 10 menit
-
-      const linkTo = `${config.public.public_uri}${link}&code=${code}&expiresAt=${expiresAt}`;
+      const code =
+        reusableOTP?.code ??
+        otpGenerator.generate(6, {
+          upperCaseAlphabets: true,
+          specialChars: false,
+        });
+      const expiresAt =
+        reusableOTP?.expiresAt ?? new Date(now.getTime() + 10 * 60 * 1000);
       const sender = {
         email: config.resend_from,
         name: `${configUse?.name} App OTP Code`,
       };
-
       const t = await useTranslationServerMiddleware(event);
-
-      // Upsert: update existing atau create baru berdasarkan {email, type}
-      await OTPModel.findOneAndUpdate(
-        { email, type },
-        { code, NIM, expiresAt, createdAt: now },
-        { upsert: true, returnDocument: "after" }
+      const reservationFilter = reusableOTP
+        ? {
+            _id: reusableOTP._id,
+            expiresAt: { $gt: now },
+            usedAt: null,
+            $or: [
+              { lastSentAt: { $exists: false } },
+              { lastSentAt: { $lte: new Date(now.getTime() - 60_000) } },
+            ],
+          }
+        : { email, type };
+      const otp = await OTPModel.findOneAndUpdate(
+        reservationFilter,
+        {
+          $set: {
+            code,
+            NIM,
+            expiresAt,
+            lastSentAt: now,
+            deliveryStatus: "pending",
+            attempts: reusableOTP?.attempts ?? 0,
+            usedAt: null,
+          },
+          $setOnInsert: { createdAt: now },
+        },
+        { upsert: !reusableOTP, returnDocument: "after" }
       );
-
-      // Kirim email
-      const mailed = await sendEmail(
-        sender,
-        email,
-        `${t('emails.otp.' + type.toLowerCase().replace(/ /g, '_') + '.subject')}`,
-        emailText(type, linkTo, code, {
-          fullName: member?.fullName || "",
-          email: member?.email || "",
-        }, t),
-        "OTP Code"
-      );
-
-      if (!mailed) {
+      if (!otp) {
+        const currentOTP = await OTPModel.findOne({ email, type });
+        if (currentOTP && currentOTP.expiresAt > new Date() && !currentOTP.usedAt) {
+          const resendAt = new Date(
+            (currentOTP.lastSentAt ?? now).getTime() + 60_000
+          );
+          throw createError({
+            statusCode: 429,
+            statusMessage: "Pengiriman OTP sedang berlangsung. Silakan coba lagi setelah jeda.",
+            data: {
+              otpActive: true,
+              expiresAt: currentOTP.expiresAt.toISOString(),
+              resendAt: resendAt.toISOString(),
+              deliveryStatus: currentOTP.deliveryStatus ?? "pending",
+            },
+          });
+        }
         throw createError({
-          statusCode: 500,
-          statusMessage: "Terjadi Kesalahan Server",
-          data: { message: "Email gagal dikirim", name: "email" },
+          statusCode: 409,
+          statusMessage: "OTP tidak dapat dikirim. Silakan coba kembali.",
         });
       }
+
+      const linkTo = `${config.public.public_uri}${link}&code=${code}&expiresAt=${expiresAt}`;
+      try {
+        const mailed = await sendEmail(
+          sender,
+          email,
+          t(`emails.otp.${type.toLowerCase().replace(/ /g, "_")}.subject`),
+          emailText(type, linkTo, code, {
+            fullName: member.fullName || "",
+            email,
+          }, t),
+          "OTP Code"
+        );
+        if (!mailed || mailed.error || !mailed.data?.id) {
+          throw new Error("Email provider rejected the OTP email");
+        }
+      } catch (mailError) {
+        console.error("[OTP] Email delivery failed:", mailError);
+        await OTPModel.updateOne(
+          { _id: otp._id, lastSentAt: now },
+          { $set: { deliveryStatus: "failed" } }
+        );
+        throw createError({
+          statusCode: 502,
+          statusMessage: "Email OTP gagal dikirim. Silakan coba kirim ulang setelah jeda.",
+          data: {
+            name: "email",
+            otpActive: true,
+            expiresAt: expiresAt.toISOString(),
+            resendAt: new Date(now.getTime() + 60_000).toISOString(),
+            deliveryStatus: "failed",
+          },
+        });
+      }
+
+      await OTPModel.updateOne(
+        { _id: otp._id, lastSentAt: now },
+        { $set: { deliveryStatus: "sent" } }
+      );
 
       if (member && (member as any).phone) {
         const waMessage = `*[HIMATIKA - Verifikasi OTP]*\n\nKode OTP Anda adalah: *${code}*\n\n_PENTING: Jangan berikan kode ini kepada siapapun, termasuk pihak yang mengatasnamakan HIMATIKA._\n\nKode ini akan kedaluwarsa dalam 10 menit.`;
@@ -143,7 +223,10 @@ export default defineEventHandler(
         statusMessage: "Kode OTP telah dikirim ke email Anda",
         data: {
           email,
-          expiresAt: expiresAt.toString(),
+          expiresAt: expiresAt.toISOString(),
+          resendAt: new Date(now.getTime() + 60_000).toISOString(),
+          otpActive: true,
+          deliveryStatus: "sent",
         },
       };
     } catch (error: any) {

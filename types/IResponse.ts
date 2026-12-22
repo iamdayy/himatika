@@ -37,8 +37,7 @@ export interface IError extends IResponse {
 }
 
 /**
- * Interface representing the response for a user registration.
- * Extends the IUser interface to include all user information.
+ * Interface representing the safe public fields returned after registration.
  */
 export interface IRegisterResponse {
   /** The status code of the response. */
@@ -46,7 +45,7 @@ export interface IRegisterResponse {
   /** The status message of the response. */
   statusMessage: string;
   /** The data of the response. */
-  data: IUser;
+  data: Pick<IUser, "username" | "verified">;
 }
 
 export interface IErrorRegisterResponse extends IError {}
@@ -281,6 +280,9 @@ export interface IGenerateOTPResponse extends IResponse {
   data?: {
     expiresAt: string;
     email: string;
+    resendAt?: string;
+    otpActive?: boolean;
+    deliveryStatus?: "pending" | "sent" | "failed";
   };
 }
 

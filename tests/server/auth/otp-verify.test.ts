@@ -59,7 +59,11 @@ describe('OTP verify', () => {
     vi.clearAllMocks()
     ;(globalThis as any).readBody.mockResolvedValue(validBody)
     mockMemberFindOne.mockResolvedValue({ _id: 'm1', email: 'test@example.com' })
-    mockUserFindOne.mockResolvedValue({ _id: 'u1' })
+    mockUserFindOne.mockResolvedValue({
+      _id: 'u1',
+      pendingEmail: 'test@example.com',
+      verified: false,
+    })
   })
 
   const loadHandler = async () =>

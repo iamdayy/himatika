@@ -47,6 +47,7 @@ import type {
  */
 export interface IUserSchema extends Omit<IUser, "id">, Document {
   password: string;
+  pendingEmail?: string;
 }
 
 /**

@@ -26,6 +26,12 @@ const otpSchema: Schema<IOTPSchema> = new Schema<IOTPSchema>({
   // Ditandai saat OTP dikonsumsi oleh langkah akhir (reset password,
   // aktivasi akun, dst). Kode yang sudah terpakai tidak bisa diverifikasi ulang.
   usedAt: { type: Date },
+  lastSentAt: { type: Date },
+  deliveryStatus: {
+    type: String,
+    enum: ["pending", "sent", "failed"],
+    default: "pending",
+  },
 });
 
 // Compound unique: satu email bisa punya OTP aktif untuk tipe yang berbeda

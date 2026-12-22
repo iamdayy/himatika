@@ -239,6 +239,7 @@
   "otp_code": "OTP Code",
   "otp_send_success": "OTP code has been sent to your email. Please check your email to continue.",
   "otp_send_failed": "Failed to send OTP code. Please try again later.",
+  "otp_resend_in": "You can resend the code in",
   "otp_expired": "OTP code has expired. Please resend OTP code.",
   "otp_verified": "OTP code has been verified. You can now continue.",
   "otp_invalid": "Invalid OTP code. Please try again.",
