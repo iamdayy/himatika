@@ -48,7 +48,7 @@ export default defineEventHandler(async (event) => {
     const updatedMember = await MemberModel.findByIdAndUpdate(
       user.member._id,
       { $set },
-      { new: true }
+      { returnDocument: "after" }
     );
 
     if (!updatedMember) {

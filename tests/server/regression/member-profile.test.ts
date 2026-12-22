@@ -75,7 +75,7 @@ describe('Member Profile Update', () => {
           'birth.place': 'Jalan Raya No 1',
         },
       },
-      { new: true }
+      { returnDocument: "after" }
     )
   })
 

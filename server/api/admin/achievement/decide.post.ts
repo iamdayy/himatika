@@ -53,7 +53,7 @@ export default defineEventHandler(async (event): Promise<IResponse> => {
               ...adminSet,
             },
           },
-      { new: true }
+      { returnDocument: "after" }
     ).populate("member", "fullName NIM email");
 
     if (!record) {

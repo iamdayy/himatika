@@ -314,7 +314,7 @@ export default defineEventHandler(
         const existingRecord = await ParticipantModel.findOneAndUpdate(
           query,
           { $setOnInsert: newParticipantData },
-          { upsert: true, new: false }
+          { upsert: true, returnDocument: "before" }
         );
 
         if (existingRecord) {

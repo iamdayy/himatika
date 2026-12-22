@@ -112,7 +112,7 @@ describe('Sessions', () => {
         $set: expect.objectContaining({ refreshTokenHash: expect.any(String) }),
         $unset: { refreshToken: 1 },
       }),
-      { new: true }
+      { returnDocument: "after" }
     )
 
     // New access token carries the sid claim.
@@ -198,7 +198,7 @@ describe('Sessions', () => {
       expect.objectContaining({
         $push: expect.objectContaining({ previousRefreshTokenHashes: expect.anything() }),
       }),
-      { new: true }
+      { returnDocument: "after" }
     )
   })
 

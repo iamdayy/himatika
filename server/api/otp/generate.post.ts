@@ -108,7 +108,7 @@ export default defineEventHandler(
       await OTPModel.findOneAndUpdate(
         { email, type },
         { code, NIM, expiresAt, createdAt: now },
-        { upsert: true, new: true }
+        { upsert: true, returnDocument: "after" }
       );
 
       // Kirim email

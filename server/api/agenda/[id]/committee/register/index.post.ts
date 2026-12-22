@@ -102,7 +102,7 @@ export default defineEventHandler(
               ticketModelId: ticketModelId || undefined,
             }
           },
-          { upsert: true, new: false }
+          { upsert: true, returnDocument: "before" }
         );
 
         if (existingCommittee) {

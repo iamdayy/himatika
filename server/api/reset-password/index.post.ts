@@ -82,7 +82,7 @@ export default defineEventHandler(
       const consumed = await OTPModel.findOneAndUpdate(
         { _id: otp._id, usedAt: null },
         { $set: { usedAt: new Date() } },
-        { new: true }
+        { returnDocument: "after" }
       );
       if (!consumed) {
         throw {
