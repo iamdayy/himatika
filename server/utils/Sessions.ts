@@ -310,7 +310,7 @@ export const refreshSession = async (payload: string) => {
       rotatedSession = await SessionModel.findOneAndUpdate(
         { _id: session._id, ...currentTokenFilter },
         buildRotationUpdate(supersededHash),
-        { new: true }
+        { returnDocument: "after" }
       );
       if (!rotatedSession && attempt === 0) {
         console.warn(

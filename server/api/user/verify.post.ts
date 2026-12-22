@@ -97,7 +97,7 @@ export default defineEventHandler(async (event): Promise<IResponse> => {
     const consumed = await OTPModel.findOneAndUpdate(
       { _id: otpData._id, usedAt: null },
       { $set: { usedAt: new Date() } },
-      { new: true }
+      { returnDocument: "after" }
     );
     if (!consumed) {
       throw createError({

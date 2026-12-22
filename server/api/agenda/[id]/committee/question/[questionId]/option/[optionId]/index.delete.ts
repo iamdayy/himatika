@@ -16,7 +16,7 @@ export default defineEventHandler(async (event) => {
     const question = await QuestionModel.findByIdAndUpdate(
       questionId,
       { $pull: { options: { _id: optionId } } },
-      { new: true }
+      { returnDocument: "after" }
     );
 
     if (!question) {

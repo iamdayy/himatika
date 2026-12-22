@@ -148,7 +148,7 @@ describe('Payment Verification Idempotency', () => {
         'payment.method': 'manual_transfer'
       }),
       { $set: { 'payment.status': 'success' } },
-      { new: true }
+      { returnDocument: "after" }
     )
   })
 })

@@ -100,7 +100,7 @@ describe('decide.post state machine (PT-H4)', () => {
     expect(mockPointFindOneAndUpdate).toHaveBeenCalledWith(
       expect.objectContaining({ status: 'pending' }),
       expect.objectContaining({ $set: expect.objectContaining({ status: 'approved', amount: 100 }) }),
-      expect.objectContaining({ new: true })
+      expect.objectContaining({ returnDocument: "after" })
     )
   })
 

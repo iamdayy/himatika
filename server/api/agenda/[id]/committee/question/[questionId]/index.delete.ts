@@ -13,7 +13,7 @@ export default defineEventHandler(async (event) => {
     const agenda = await AgendaModel.findByIdAndUpdate(
       id,
       { $pull: { "configuration.committee.questions": questionId } }, // Remove question from agenda
-      { new: true }
+      { returnDocument: "after" }
     );
     if (!agenda) {
       throw createError({

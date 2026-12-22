@@ -35,7 +35,7 @@ export default defineEventHandler(async (event) => {
     const updateResult = await ParticipantModel.findOneAndUpdate(
       updateFilter,
       { $set: { 'payment.status': body.status } },
-      { new: true }
+      { returnDocument: "after" }
     ).populate("member").populate("guest");
 
     let registration = updateResult;
@@ -44,7 +44,7 @@ export default defineEventHandler(async (event) => {
       const committeeUpdateResult = await CommitteeModel.findOneAndUpdate(
         updateFilter,
         { $set: { 'payment.status': body.status } },
-        { new: true }
+        { returnDocument: "after" }
       ).populate("member");
       
       registration = committeeUpdateResult as any;

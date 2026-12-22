@@ -26,7 +26,7 @@ export default defineEventHandler(async (event) => {
       { $set: { "options.$[elem].value": body.value } },
       {
         arrayFilters: [{ "elem._id": optionId }],
-        new: true,
+        returnDocument: "after",
       }
     );
 
